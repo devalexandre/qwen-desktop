@@ -16,7 +16,7 @@ sandbox [bubblewrap](https://github.com/containers/bubblewrap).
 - **Telemetria desligada:** os beacons extras do shell desktop são removidos. Use `QWEN_TELEMETRY=1` para religar.
 - **Servidores MCP locais:** um servidor marcado como "failed" volta a conectar sozinho quando a porta responde.
 - **Ponte com o VS Code:** um relay local permite que a extensão
-  Qwen Code Bridge (VS Code) envie mensagens para este chat e acompanhe as respostas
+  [Qwen Code Bridge](https://github.com/devalexandre/qwen-code) (VS Code) envie mensagens para este chat e acompanhe as respostas
   (veja [Integração com o VS Code](#integração-com-o-vs-code)).
 
 ## Instalação
@@ -72,7 +72,7 @@ A pasta é montada com leitura **e escrita**, no mesmo caminho dentro do sandbox
 
 ## Integração com o VS Code
 
-Com a extensão **Qwen Code Bridge**, você conversa com o Qwen dentro do VS Code usando a sua conta, e ele lê, edita e
+Com a extensão [**Qwen Code Bridge**](https://github.com/devalexandre/qwen-code), você conversa com o Qwen dentro do VS Code usando a sua conta, e ele lê, edita e
 testa o projeto aberto por ferramentas MCP, com cada alteração aprovada por você.
 
 1. Instale a extensão e abra o projeto no VS Code.
