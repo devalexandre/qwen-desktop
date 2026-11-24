@@ -30,6 +30,12 @@ Os pacotes já trazem o Electron.
 | Fedora / openSUSE | `sudo dnf install ./qwen-desktop-*.x86_64.rpm` |
 | Arch / Manjaro | `sudo pacman -U ./qwen-desktop-*-x86_64.pkg.tar.zst` |
 
+Para conferir o download, baixe também o `SHA256SUMS` da mesma release e rode, na pasta dos arquivos:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
 Depois abra **Qwen** pelo menu de aplicativos ou rode `qwen-desktop`.
 
 No Ubuntu 23.10+, o `.deb` instala perfis do AppArmor que liberam user namespaces para o `bwrap` e o Electron do app,
