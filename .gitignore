@@ -1,0 +1,23 @@
+# Everything here is generated from the official Qwen macOS build (proprietary):
+# the zip, the extracted/patched app, app.asar and Qwen's icons. Never commit it;
+# `make` / `makepkg` downloads and rebuilds it on the user's machine.
+
+# make (local build, install, deb)
+/build/
+/deb-build/
+*.deb
+
+# makepkg (PKGBUILD)
+/src/
+/pkg/
+*.pkg.tar*
+Qwen-*.zip
+
+# editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# packaging/build-packages.sh output
+/dist/

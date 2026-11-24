@@ -1,0 +1,144 @@
+#!/bin/bash
+# Qwen Chat desktop (Linux port) — always runs inside a bubblewrap box.
+#
+#   private HOME ........ ~/Boxes/Qwen  (mounted over $HOME)
+#   shared folders ...... ~/.config/qwen-desktop/shared-folders (one path per
+#                         line, read-write, same path inside); nothing else
+#                         from your real home is visible — this is what local
+#                         MCP tools (filesystem, git, ...) can see and change.
+#   D-Bus ............... filtered: portals (file chooser, open URI) and
+#                         notifications only.
+#
+# Env: QWEN_ELECTRON (default electron39), QWEN_APP, QWEN_BOX,
+#      QWEN_NO_SANDBOX=1 (debug only), QWEN_TELEMETRY=1 (opt in to upstream telemetry).
+set -euo pipefail
+unset ELECTRON_RUN_AS_NODE ELECTRON_NO_ATTACH_CONSOLE NODE_OPTIONS
+
+ELECTRON=${QWEN_ELECTRON:-electron39}
+APP=${QWEN_APP:-/usr/lib/qwen-desktop/app.asar}
+LIBDIR=${QWEN_LIBDIR:-/usr/lib/qwen-desktop}
+BOX=${QWEN_BOX:-$HOME/Boxes/Qwen}
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/qwen-desktop
+SHARED_LIST=$CONF_DIR/shared-folders
+RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+
+FLAGS=(--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations)
+
+if [[ ${QWEN_NO_SANDBOX:-0} == 1 ]]; then
+    echo "qwen-desktop: WARNING running without bubblewrap box" >&2
+    exec "$ELECTRON" "$APP" "${FLAGS[@]}" "$@"
+fi
+
+ELECTRON_BIN=$(command -v "$ELECTRON") || { echo "qwen-desktop: $ELECTRON not found" >&2; exit 1; }
+
+# A background instance started by the VS Code extension (--qwen-hidden) can't
+# turn into a visible window on Wayland. When the user opens Qwen, ask it to
+# quit through its relay and start a normal instance in its place.
+RELAY_JSON=$BOX/.config/Qwen/vscode-relay.json
+if [[ " $* " != *" --qwen-hidden "* && -f $RELAY_JSON ]] && command -v curl >/dev/null; then
+    r_port=$(sed -n 's/.*"port":\([0-9]*\).*/\1/p' "$RELAY_JSON")
+    r_token=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' "$RELAY_JSON")
+    r_pid=$(sed -n 's/.*"pid":\([0-9]*\).*/\1/p' "$RELAY_JSON")
+    if [[ -n $r_port && -n $r_token ]] &&
+       curl -fsS -m 2 -H "Authorization: Bearer $r_token" "http://127.0.0.1:$r_port/status" 2>/dev/null | grep -q '"hidden":true'; then
+        curl -fsS -m 2 -X POST -H "Authorization: Bearer $r_token" "http://127.0.0.1:$r_port/quit" >/dev/null 2>&1 || true
+        for _ in $(seq 100); do
+            [[ -n $r_pid ]] && kill -0 "$r_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        sleep 0.5
+    fi
+fi
+
+mkdir -p "$BOX" "$CONF_DIR"
+if [[ ! -f $SHARED_LIST ]]; then
+    mkdir -p "$BOX/Projects"
+    cat >"$SHARED_LIST" <<EOF
+# Folders Qwen (and its local MCP tools) may read and WRITE.
+# One absolute path per line; ~ is expanded. Everything else in your home
+# stays hidden. Restart Qwen after editing.
+# ~/projects/my-app
+EOF
+fi
+
+args=(
+    --die-with-parent --new-session
+    --unshare-ipc --unshare-cgroup-try
+    --ro-bind /usr /usr --ro-bind /etc /etc --ro-bind-try /opt /opt
+    --symlink usr/bin /bin --symlink usr/bin /sbin
+    --symlink usr/lib /lib --symlink usr/lib /lib64
+    --proc /proc --dev /dev --tmpfs /dev/shm
+    --dev-bind-try /dev/dri /dev/dri
+    --dev-bind-try /dev/nvidiactl /dev/nvidiactl --dev-bind-try /dev/nvidia0 /dev/nvidia0
+    --dev-bind-try /dev/nvidia-modeset /dev/nvidia-modeset
+    --dev-bind-try /dev/nvidia-uvm /dev/nvidia-uvm --dev-bind-try /dev/nvidia-uvm-tools /dev/nvidia-uvm-tools
+    --ro-bind /sys /sys
+    --tmpfs /run --tmpfs /var --dir /var/tmp
+    --ro-bind-try /run/systemd/resolve /run/systemd/resolve
+    --bind "$BOX" "$HOME"
+    --dir "$RUNTIME" --chmod 0700 "$RUNTIME"
+    --setenv XDG_RUNTIME_DIR "$RUNTIME"
+    --setenv HOME "$HOME"
+    --setenv PATH "$LIBDIR/bin:/usr/local/bin:/usr/bin"
+    --setenv NO_AT_BRIDGE 1
+    --setenv GTK_USE_PORTAL 1
+    --unsetenv DBUS_SYSTEM_BUS_ADDRESS
+    --unsetenv SSH_AUTH_SOCK --unsetenv GPG_AGENT_INFO
+)
+[[ ${QWEN_TELEMETRY:-0} == 1 ]] && args+=(--setenv QWEN_TELEMETRY 1)
+
+# Shared /tmp between instances so Chromium's single-instance socket works
+# (a second launch hands qwen:// links to the running window).
+SHARED_TMP=$RUNTIME/qwen-desktop/tmp
+mkdir -p "$SHARED_TMP"
+args+=(--bind "$SHARED_TMP" /tmp)
+
+# Display: Wayland first, X11 as fallback.
+if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+    wl=$WAYLAND_DISPLAY; [[ $wl == /* ]] || wl=$RUNTIME/$wl
+    [[ -S $wl ]] && args+=(--ro-bind "$wl" "$RUNTIME/$(basename "$wl")" --setenv WAYLAND_DISPLAY "$(basename "$wl")")
+fi
+if [[ -n ${DISPLAY:-} ]]; then
+    args+=(--ro-bind-try /tmp/.X11-unix /tmp/.X11-unix)
+    [[ -n ${XAUTHORITY:-} && -f $XAUTHORITY ]] && args+=(--ro-bind "$XAUTHORITY" "$XAUTHORITY")
+fi
+
+# Audio (voice input/output).
+for s in pipewire-0 pulse/native; do
+    [[ -S $RUNTIME/$s ]] && args+=(--ro-bind "$RUNTIME/$s" "$RUNTIME/$s")
+done
+
+# Opt-in shared folders.
+while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%%#*}; line=${line#"${line%%[![:space:]]*}"}; line=${line%"${line##*[![:space:]]}"}
+    [[ -z $line ]] && continue
+    dir=${line/#\~/$HOME}
+    if [[ -d $dir ]]; then
+        args+=(--bind "$dir" "$dir")
+    else
+        echo "qwen-desktop: shared folder not found, skipping: $dir" >&2
+    fi
+done <"$SHARED_LIST"
+
+# App files read-only (matters for local builds living under $HOME).
+args+=(--ro-bind "$LIBDIR" "$LIBDIR" --ro-bind "$APP" "$APP")
+
+# Filtered session bus.
+proxy_pid=
+if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v xdg-dbus-proxy >/dev/null; then
+    PROXY_DIR=$RUNTIME/qwen-desktop
+    PROXY_SOCK=$PROXY_DIR/bus-$$
+    xdg-dbus-proxy "$DBUS_SESSION_BUS_ADDRESS" "$PROXY_SOCK" --filter \
+        --talk=org.freedesktop.portal.Desktop \
+        --talk=org.freedesktop.portal.Documents \
+        --talk=org.freedesktop.Notifications \
+        --own='org.mpris.MediaPlayer2.chromium.*' &
+    proxy_pid=$!
+    for _ in $(seq 50); do [[ -S $PROXY_SOCK ]] && break; sleep 0.05; done
+    args+=(--bind "$PROXY_SOCK" "$RUNTIME/bus" --setenv DBUS_SESSION_BUS_ADDRESS "unix:path=$RUNTIME/bus")
+    trap 'kill $proxy_pid 2>/dev/null; rm -f "$PROXY_SOCK"' EXIT
+else
+    args+=(--unsetenv DBUS_SESSION_BUS_ADDRESS)
+fi
+
+bwrap "${args[@]}" -- "$ELECTRON_BIN" "$APP" "${FLAGS[@]}" "$@"

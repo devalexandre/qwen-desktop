@@ -1,0 +1,11 @@
+# The qwen-desktop launcher always runs the app inside bubblewrap, which needs
+# an unprivileged user namespace. Installed by the .deb postinst only when
+# AppArmor 4 is present and no other profile already covers /usr/bin/bwrap.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile qwen-desktop-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/qwen-desktop-bwrap>
+}

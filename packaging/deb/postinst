@@ -1,0 +1,23 @@
+#!/bin/sh
+# AppArmor profiles for Ubuntu 23.10+ (unprivileged user namespaces restricted).
+set -e
+SRC=/usr/share/qwen-desktop/apparmor
+DST=/etc/apparmor.d
+
+[ -e "$DST/abi/4.0" ] || exit 0   # AppArmor < 4: no userns restriction, nothing to do
+
+load() {
+    if command -v apparmor_parser >/dev/null 2>&1 && [ -d /sys/kernel/security/apparmor ]; then
+        apparmor_parser -r -T -W "$1" || echo "qwen-desktop: could not load AppArmor profile $1" >&2
+    fi
+}
+
+install -m644 "$SRC/qwen-desktop" "$DST/qwen-desktop"
+load "$DST/qwen-desktop"
+
+# Only add a bwrap profile if nothing else (e.g. a newer Ubuntu) attaches one.
+if [ -e "$DST/qwen-desktop-bwrap" ] || ! grep -lqs '/usr/bin/bwrap' "$DST"/* 2>/dev/null; then
+    install -m644 "$SRC/qwen-desktop-bwrap" "$DST/qwen-desktop-bwrap"
+    load "$DST/qwen-desktop-bwrap"
+fi
+exit 0

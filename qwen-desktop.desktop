@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Qwen
+GenericName=AI Chat
+Comment=Qwen Chat desktop client (sandboxed)
+Exec=qwen-desktop %U
+Icon=qwen-desktop
+Terminal=false
+Categories=Network;Chat;
+MimeType=x-scheme-handler/qwen;
+StartupWMClass=Qwen
+Keywords=ai;chat;llm;mcp;assistant;

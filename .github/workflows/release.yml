@@ -1,0 +1,125 @@
+# Builds .deb, .rpm and Arch packages and attaches them to a GitHub Release.
+#
+#   git tag v1.0.5.163-1 && git push origin v1.0.5.163-1
+#
+# The tag's version must match VER in the Makefile; the number after "-" is the
+# package release. "Run workflow" (manual) builds and tests without releasing.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Arch has every tool at the right version: asar, 7zip, ImageMagick 7
+    # (make-icons.sh uses `magick`), rpmbuild and fpm's pacman backend.
+    container: archlinux:latest
+    outputs:
+      release: ${{ steps.ver.outputs.release }}
+    steps:
+      - name: Tools
+        run: |
+          pacman -Syu --noconfirm --needed git make curl nodejs asar 7zip imagemagick ruby ruby-erb rpm-tools zstd libarchive binutils tar
+          gem install --no-document --user-install fpm
+          echo "$(ruby -e 'print Gem.user_dir')/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: ver
+        run: |
+          ver=$(sed -n 's/^VER *:= *//p' Makefile)
+          rel=1
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            tag=${GITHUB_REF_NAME#v}
+            [[ ${tag%-*} == "$ver" ]] || { echo "::error::tag $GITHUB_REF_NAME does not match Makefile VER=$ver"; exit 1; }
+            [[ $tag == *-* ]] && rel=${tag##*-}
+          fi
+          echo "release=$rel" >> "$GITHUB_OUTPUT"
+          echo "Building $ver-$rel"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/Qwen-*.zip
+            build/cache
+          key: downloads-${{ hashFiles('Makefile', 'PKGBUILD', 'packaging/build-packages.sh') }}
+
+      - name: Build packages
+        run: ./packaging/build-packages.sh "${{ steps.ver.outputs.release }}"
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+
+  # Install each package on its distro and start the bundled Electron, which
+  # fails right away if a shared library dependency is missing.
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { distro: ubuntu-24.04, image: "ubuntu:24.04" }
+          - { distro: debian-12, image: "debian:12" }
+          - { distro: fedora, image: "fedora:latest" }
+          - { distro: arch, image: "archlinux:latest" }
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - name: Install
+        run: |
+          case "${{ matrix.distro }}" in
+            ubuntu-*|debian-*) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/*.deb ;;
+            fedora) dnf install -y ./dist/*.rpm ;;
+            arch) pacman -Syu --noconfirm && pacman -U --noconfirm ./dist/*.pkg.tar.zst ;;
+          esac
+      - name: Check
+        run: |
+          test -x /usr/bin/qwen-desktop
+          test -f /usr/lib/qwen-desktop/app.asar
+          test -f /usr/share/applications/qwen-desktop.desktop
+          grep -q '/usr/lib/qwen-desktop/electron/electron' /usr/bin/qwen-desktop
+          v=$(ELECTRON_RUN_AS_NODE=1 /usr/lib/qwen-desktop/electron/electron -e 'console.log(process.versions.electron)')
+          echo "electron $v"
+          test -n "$v"
+          command -v bwrap
+
+  release:
+    needs: [build, test]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            Unofficial Linux port of the Qwen Chat desktop app (repackaged from the official macOS build, Electron bundled).
+
+            | Distro | File | Install |
+            |---|---|---|
+            | Ubuntu 22.04+ / Debian 12+ | `.deb` | `sudo apt install ./qwen-desktop_*.deb` |
+            | Fedora / openSUSE | `.rpm` | `sudo dnf install ./qwen-desktop-*.rpm` |
+            | Arch / Manjaro | `.pkg.tar.zst` | `sudo pacman -U ./qwen-desktop-*.pkg.tar.zst` |

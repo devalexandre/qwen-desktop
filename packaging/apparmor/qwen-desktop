@@ -1,0 +1,11 @@
+# Ubuntu 23.10+ restricts unprivileged user namespaces; Chromium's sandbox in
+# the bundled Electron needs them (same approach Ubuntu uses for Chrome/Code).
+# Installed by the .deb postinst only when AppArmor 4 (abi/4.0) is present.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile qwen-desktop /usr/lib/qwen-desktop/electron/electron flags=(unconfined) {
+  userns,
+
+  include if exists <local/qwen-desktop>
+}
