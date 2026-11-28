@@ -16,9 +16,7 @@ download the official macOS build, patch it for Linux and run it on Electron, al
 - **Telemetry off:** the extra beacons added by the desktop shell are removed. Set `QWEN_TELEMETRY=1` to turn them
   back on.
 - **Local MCP servers:** a server marked as "failed" reconnects by itself as soon as its port answers.
-- **VS Code bridge:** a local relay lets the [Qwen Code Bridge](https://github.com/devalexandre/qwen-code) VS Code
-  extension send messages to this chat and stream the answers back
-  (see [VS Code integration](#vs-code-integration)).
+- **Self-healing chat page:** if the chat page fails to load (for example after a network change), the app reloads it.
 
 ## Installation
 
@@ -77,44 +75,19 @@ The folder is mounted **read-write**, at the same path inside the sandbox.
 | `QWEN_TELEMETRY` | `0` | `1` turns the desktop shell's telemetry back on |
 | `QWEN_NO_SANDBOX` | `0` | `1` runs without bubblewrap (debugging only) |
 
-## VS Code integration
-
-With the [**Qwen Code Bridge**](https://github.com/devalexandre/qwen-code) extension you chat with Qwen inside VS Code
-using your own account, and it reads, edits and tests the open project through MCP tools, with every change approved
-by you.
-
-1. Install the extension and open your project in VS Code.
-2. The first time, run **Qwen: Conectar ao chat** (connect to chat) and paste the JSON into the app's
-   *Settings → MCP → Add → JSON*.
-3. Open the Qwen app yourself and keep it open, then use the **Qwen** panel in VS Code. If the app isn't open, the
-   panel says so instead of sending.
-
-How it works:
-
-- The app writes `~/Boxes/Qwen/.config/Qwen/vscode-relay.json` with a port and a token. The relay only listens on
-  `127.0.0.1` and requires that token.
-- The relay types the message into the chat as if it were you and streams the answer back. The code is in
-  [relay/](relay/).
-- For diagnostics there are `GET /status`, `GET /screenshot` and `GET /dom`, all requiring the token.
-
 ## Known issues
 
-- **"a página do chat não está carregada" (chat page not loaded) / `ERR_NETWORK_CHANGED`:** Chromium aborts page
-  loads when network interfaces come and go. The most common cause is a Docker container stuck in a restart loop
-  (check `docker ps` for an `Up X seconds` that never grows). The app reloads the page by itself, but it can't work
-  while the loop goes on.
-- **Tools running in the wrong project:** only one VS Code window can serve the MCP port (7331). The window you send
-  the message from takes the port over automatically; windows running older versions of the extension must be
-  reloaded.
-- **Site changes:** the relay depends on the structure of the `chat.qwen.ai` page. If Qwen changes the layout,
-  `GET /dom` shows which selectors are gone.
+- **Chat page doesn't load / `ERR_NETWORK_CHANGED`:** Chromium aborts page loads when network interfaces come and go.
+  The most common cause is a Docker container stuck in a restart loop (check `docker ps` for an `Up X seconds` that
+  never grows). The app reloads the page by itself, but it can't stay loaded while the loop goes on.
+- **"Invalid input, the first message must not assistant message":** an error from the Qwen service, usually after an
+  answer was interrupted and left the conversation in a bad state. Start a new conversation.
 
 ## For maintainers
 
 | File | Purpose |
 |---|---|
 | [patch-linux.mjs](patch-linux.mjs) | patches applied to the app extracted from the macOS build |
-| [relay/](relay/) | VS Code bridge (main process + chat page preload) |
 | [qwen-desktop](qwen-desktop) | launcher with the bubblewrap sandbox |
 | [packaging/build-packages.sh](packaging/build-packages.sh) | builds `.deb`, `.rpm` and the Arch package into `dist/`, with Electron bundled |
 | [.github/workflows/release.yml](.github/workflows/release.yml) | build, install test on 4 distros and release publishing |
