@@ -86,7 +86,8 @@ by you.
 1. Install the extension and open your project in VS Code.
 2. The first time, run **Qwen: Conectar ao chat** (connect to chat) and paste the JSON into the app's
    *Settings → MCP → Add → JSON*.
-3. Use the **Qwen** panel in VS Code. If the app isn't open, the extension starts it in the background.
+3. Open the Qwen app yourself and keep it open, then use the **Qwen** panel in VS Code. If the app isn't open, the
+   panel says so instead of sending.
 
 How it works:
 
