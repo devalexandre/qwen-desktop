@@ -3,13 +3,35 @@
 #   git tag v1.0.5.163-1 && git push origin v1.0.5.163-1
 #
 # The tag's version must match VER in the Makefile; the number after "-" is the
-# package release. "Run workflow" (manual) builds and tests without releasing.
+# package release.
+#
+# Or from GitHub: Actions → release → Run workflow, with "publish" checked. It
+# creates the tag v<VER>-<release> on the chosen branch and publishes the release.
+# Without "publish" it only builds and tests. Pushes and pull requests to master
+# that touch the packaging also build and test, without releasing.
 name: release
 
 on:
   push:
     tags: ["v*"]
+    branches: [master]
+    paths: ["Makefile", "PKGBUILD", "patch-linux.mjs", "qwen-desktop", "qwen-desktop.desktop", "make-icons.sh", "xdg-open", "relay/**", "packaging/**", ".github/workflows/release.yml"]
+  pull_request:
+    branches: [master]
   workflow_dispatch:
+    inputs:
+      release:
+        description: Package release number (the part after "-" in the tag)
+        default: "1"
+        required: true
+      publish:
+        description: Create the tag and publish the GitHub release
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read
@@ -21,6 +43,7 @@ jobs:
     # (make-icons.sh uses `magick`), rpmbuild and fpm's pacman backend.
     container: archlinux:latest
     outputs:
+      version: ${{ steps.ver.outputs.version }}
       release: ${{ steps.ver.outputs.release }}
     steps:
       - name: Tools
@@ -36,11 +59,15 @@ jobs:
         run: |
           ver=$(sed -n 's/^VER *:= *//p' Makefile)
           rel=1
-          if [[ $GITHUB_REF_TYPE == tag ]]; then
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            rel="${{ inputs.release }}"
+            [[ $rel =~ ^[0-9]+$ ]] || { echo "::error::release must be a number, got '$rel'"; exit 1; }
+          elif [[ $GITHUB_REF_TYPE == tag ]]; then
             tag=${GITHUB_REF_NAME#v}
             [[ ${tag%-*} == "$ver" ]] || { echo "::error::tag $GITHUB_REF_NAME does not match Makefile VER=$ver"; exit 1; }
             [[ $tag == *-* ]] && rel=${tag##*-}
           fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "release=$rel" >> "$GITHUB_OUTPUT"
           echo "Building $ver-$rel"
 
@@ -102,7 +129,7 @@ jobs:
 
   release:
     needs: [build, test]
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -113,6 +140,11 @@ jobs:
           path: dist
       - uses: softprops/action-gh-release@v2
         with:
+          # Manual runs create this tag on the commit that was built.
+          tag_name: v${{ needs.build.outputs.version }}-${{ needs.build.outputs.release }}
+          target_commitish: ${{ github.sha }}
+          name: Qwen Desktop ${{ needs.build.outputs.version }}-${{ needs.build.outputs.release }}
+          fail_on_unmatched_files: true
           files: dist/*
           generate_release_notes: true
           body: |

@@ -4,7 +4,8 @@
 //
 // DOM contract (chat.qwen.ai, verified 2026-11-22):
 //   composer   textarea.message-input-textarea, send button.send-button
-//   MCP        div.mode-select-open → .mode-select-common-item "MCP"; on = #mcp-button
+//   MCP        div.mode-select-open → .mode-select-common-item "MCP"; on = #mcp-button;
+//              off = .mode-select-current-mode-close (images need MCP off)
 //   new chat   [aria-label="New Chat"]
 //   answer     .qwen-chat-message-assistant (last); text in
 //              .response-message-content.phase-answer .custom-qwen-markdown;
@@ -44,7 +45,10 @@ module.exports = function relayPreload(ipcRenderer) {
     for (const f of files) dt.items.add(new File([f.data], f.name, { type: f.mime || "application/octet-stream" }));
     ta.focus();
     ta.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-    if (!(await waitFor(() => count() >= before + files.length, 10000))) return "o chat não aceitou o anexo (tipo ou tamanho não suportado?)";
+    if (!(await waitFor(() => count() >= before + files.length, 10000))) {
+      const why = toast();
+      return `o chat não aceitou o anexo${why ? `: ${why}` : " (tipo ou tamanho não suportado?)"}`;
+    }
     const busy = () => {
       const list = $(".file-card-list");
       if (!list) return false;
@@ -73,6 +77,23 @@ module.exports = function relayPreload(ipcRenderer) {
     item.click();
     return !!(await waitFor(() => $("#mcp-button"), 3000));
   };
+
+  // Turns MCP mode off: its chip (.mode-select-current-mode "MCP") has a close
+  // button. Images need it: the site's config allows only documents while MCP
+  // is on (configs feature_file.mcp = ["file"]), so a pasted image is refused.
+  const disableMcp = async () => {
+    if (!$("#mcp-button")) return true;
+    const chips = $$(".mode-select-current-mode");
+    const chip = chips.find((e) => /mcp/i.test(e.textContent || "")) || chips[0];
+    const close = chip && chip.querySelector(".mode-select-current-mode-close");
+    if (!close) return false;
+    close.click();
+    return !!(await waitFor(() => !$("#mcp-button"), 3000));
+  };
+
+  // Text of the site's last toast ("The selected model or feature does not support…").
+  const toast = () => $$(".ant-message-notice-content, .ant-message-custom-content")
+    .map((e) => (e.textContent || "").trim()).filter(Boolean).pop() || "";
 
   const newChat = async () => {
     const btn = $('[aria-label="New Chat"]');
@@ -108,10 +129,16 @@ module.exports = function relayPreload(ipcRenderer) {
     });
     const thinking = ($(".qwen-chat-thinking-status-card-title-text", el)?.textContent || "").trim();
     const done = !!$(".response-message-footer", el);
+    // Service errors render as a red box inside the assistant message
+    // ("Oops! There was an issue connecting to <model>. <reason>") and never
+    // fill the answer: match the text, which survives class renames.
+    const raw = answer ? "" : (el.innerText || "");
+    const em = /Oops!?[^\n]*issue connecting[^\n]*(?:\n+\s*([^\n]+))?/i.exec(raw);
+    const error = em ? em[0].replace(/\s*\n+\s*/g, " ").trim() : null;
     const perm = findPermission(el);
     const permission = perm ? { title: perm.title, detail: perm.detail, options: perm.buttons.map((b) => b.textContent.trim()) } : null;
     if (perm && !permSeenAt) permSeenAt = Date.now();
-    return { answer, tools, thinking, done, permission };
+    return { answer, tools, thinking, done, permission, error };
   };
 
   const send = async (id, { text, files, newChat: fresh, mcp }) => {
@@ -119,7 +146,11 @@ module.exports = function relayPreload(ipcRenderer) {
     if (!$("textarea.message-input-textarea")) {
       return emit(id, { type: "error", error: "abra uma conversa no app Qwen (a caixa de mensagem não está visível)" });
     }
-    if (mcp && !(await ensureMcp())) emit(id, { type: "warning", warning: "não consegui ligar o MCP nesta conversa" });
+    const images = (files || []).some((f) => /^image\//.test(f.mime || ""));
+    if (images) {
+      if (!(await disableMcp())) return emit(id, { type: "error", error: "o chat não aceita imagem com o MCP ligado e não consegui desligá-lo" });
+      if (mcp) emit(id, { type: "warning", warning: "imagem anexada: MCP desligado nesta mensagem (o chat não aceita imagem com MCP)" });
+    } else if (mcp && !(await ensureMcp())) emit(id, { type: "warning", warning: "não consegui ligar o MCP nesta conversa" });
 
     if (files && files.length) {
       const err = await attach(files);
@@ -158,6 +189,11 @@ module.exports = function relayPreload(ipcRenderer) {
       // renders (seen 2026-11-23), so also accept: the send button is back
       // (it is gone while generating), there is an answer, and nothing changed
       // for a few seconds.
+      const failed = parts.map((x) => x.error).find(Boolean);
+      if (failed && !snap.answer && !snap.permission) {
+        emit(id, { type: "update", ...snap });
+        return emit(id, { type: "error", error: `chat.qwen.ai: ${failed}`, serviceError: true, path: location.pathname });
+      }
       const content = JSON.stringify([snap.answer, snap.tools, snap.thinking]);
       if (content !== lastContent) { lastContent = content; stableSince = Date.now(); }
       const idle = !!$("button.send-button") && !!snap.answer && !snap.permission && Date.now() - stableSince > 4000;

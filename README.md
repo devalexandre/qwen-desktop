@@ -1,5 +1,8 @@
 # Qwen Desktop for Linux
 
+[![release](https://github.com/devalexandre/qwen-desktop/actions/workflows/release.yml/badge.svg)](https://github.com/devalexandre/qwen-desktop/actions/workflows/release.yml)
+[![latest release](https://img.shields.io/github/v/release/devalexandre/qwen-desktop?label=download)](https://github.com/devalexandre/qwen-desktop/releases/latest)
+
 **Unofficial** Linux port of the [Qwen Chat](https://chat.qwen.ai/) desktop app. The scripts in this repository
 download the official macOS build, patch it for Linux and run it on Electron, always inside a
 [bubblewrap](https://github.com/containers/bubblewrap) sandbox.
@@ -7,7 +10,13 @@ download the official macOS build, patch it for Linux and run it on Electron, al
 > This project is not affiliated with Alibaba/Qwen. The Qwen app is proprietary; this repository only contains the
 > porting and packaging scripts.
 
+<p align="center">
+  <img src="docs/images/screenshot.png" width="760" alt="Qwen Desktop running on Linux">
+</p>
+
 ## What changes compared to the macOS app
+
+![How the port is built and run: the official macOS build is patched for Linux, packaged with Electron, and runs inside a bubblewrap sandbox that only sees its private home, the shared folders and local MCP servers](docs/images/how-it-works.svg)
 
 - **Runs on Linux:** uses the system's bun/uvx binaries for MCP servers and the Linux `PATH`, has no auto-update
   (updates come with the package), and integrates with the desktop (icon, Wayland/X11, `qwen://` links).
@@ -17,6 +26,11 @@ download the official macOS build, patch it for Linux and run it on Electron, al
   back on.
 - **Local MCP servers:** a server marked as "failed" reconnects by itself as soon as its port answers.
 - **Self-healing chat page:** if the chat page fails to load (for example after a network change), the app reloads it.
+
+<p align="center">
+  <img src="docs/images/mcp-tools.png" width="640" alt="Qwen Desktop on Linux calling a tool from a local MCP server">
+  <br><sub>A tool call to a local MCP server, here the <a href="https://github.com/devalexandre/qwen-code">Qwen Code Bridge</a> for VS Code and Zed.</sub>
+</p>
 
 ## Installation
 
@@ -92,11 +106,18 @@ The folder is mounted **read-write**, at the same path inside the sandbox.
 | [packaging/build-packages.sh](packaging/build-packages.sh) | builds `.deb`, `.rpm` and the Arch package into `dist/`, with Electron bundled |
 | [.github/workflows/release.yml](.github/workflows/release.yml) | build, install test on 4 distros and release publishing |
 
-To publish a release, push a tag `v<VER>-<revision>`, where `VER` is the one in the [Makefile](Makefile):
+Every push or pull request to `master` that touches the packaging builds the packages and tests them on Ubuntu,
+Debian, Fedora and Arch, without releasing. To publish a release, either:
 
-```bash
-git tag v1.0.5.163-1 && git push origin v1.0.5.163-1
-```
+- **From GitHub:** Actions → **release** → **Run workflow**, set the package release number and check **publish**. It
+  creates the tag `v<VER>-<release>` on the commit it built.
+- **From the terminal:** push a tag `v<VER>-<release>`, where `VER` is the one in the [Makefile](Makefile):
+
+  ```bash
+  git tag v1.0.5.163-1 && git push origin v1.0.5.163-1
+  ```
+
+The release gets the three packages plus `SHA256SUMS`.
 
 To move to a new version of the Qwen app, update `VER` in the Makefile, and `pkgver` and the zip's `sha512sums` in
 the PKGBUILD. CI refuses a zip whose checksum doesn't match.
